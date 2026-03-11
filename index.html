@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Dorm Meter Reader</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/4.1.1/tesseract.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        @media print {
+            body * { visibility: hidden; }
+            #printArea, #printArea * { visibility: visible; }
+            #printArea { position: absolute; left: 0; top: 0; width: 100%; }
+            .no-print { display: none; }
+        }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen flex items-center justify-center p-4">
+
+    <div class="max-w-md w-full bg-white rounded-3xl shadow-xl overflow-hidden no-print">
+        <div class="bg-blue-600 p-6 text-white text-center">
+            <i class="fas fa-bolt text-4xl mb-2"></i>
+            <h1 class="text-2xl font-bold">AI มิเตอร์หอพัก</h1>
+            <p class="text-blue-100 text-sm">อ่านหน่วยแม่นยำ, คำนวณรวดเร็ว, พิมพ์บิลได้ทันที</p>
+        </div>
+
+        <div class="p-6 space-y-5">
+            <div>
+                <label class="block text-xs font-bold text-slate-500 uppercase ml-1 mb-1">เลขห้องพัก</label>
+                <input type="text" id="roomNo" placeholder="เช่น 101, B2"
+                    class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold text-slate-500 uppercase ml-1 mb-1">หมายเลขมิเตอร์</label>
+                <input type="text" id="meterNo" placeholder="เช่น M123456"
+                    class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold text-slate-500 uppercase ml-1 mb-1">ถ่ายภาพหน้าปัดมิเตอร์</label>
+                <div class="relative w-full h-48 bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden">
+                    <img id="imgPreview" class="absolute inset-0 w-full h-full object-contain hidden" />
+                    <div id="cameraPlaceholder" class="text-center text-slate-400">
+                        <i class="fas fa-camera text-4xl mb-2"></i>
+                        <p class="text-sm">คลิกด้านล่างเพื่อถ่ายรูป</p>
+                    </div>
+                    <div id="aiLoading" class="hidden absolute inset-0 bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center">
+                        <div class="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-2"></div>
+                        <p class="text-blue-600 font-bold text-sm">AI กำลังอ่านตัวเลข...</p>
+                    </div>
+                </div>
+                <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="processOCR(this)">
+                <button onclick="document.getElementById('cameraInput').click()" 
+                    class="w-full mt-3 py-3 bg-blue-500 text-white rounded-xl font-bold hover:bg-blue-600 transition-all">
+                    <i class="fas fa-camera mr-2"></i> เปิดกล้อง
+                </button>
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold text-slate-500 uppercase ml-1 mb-1">หน่วยที่ AI อ่านได้ (ตรวจสอบ/แก้ไข)</label>
+                <input type="number" id="currentUnit" placeholder="0000.00"
+                    class="w-full px-4 py-3 bg-slate-900 text-yellow-400 text-3xl text-center font-mono rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+
+            <button onclick="submitData()" id="submitBtn"
+                class="w-full py-4 bg-blue-600 text-white rounded-2xl font-bold text-lg shadow-lg hover:bg-blue-700 active:scale-[0.98] transition-all flex items-center justify-center space-x-2">
+                <i class="fas fa-save"></i> <span>บันทึก & สร้างบิล</span>
+            </button>
+        </div>
+    </div>
+
+    <div id="printArea" class="hidden fixed inset-0 bg-slate-100 flex items-center justify-center p-4">
+        <div class="bg-white p-8 rounded-xl shadow-xl w-full max-w-sm border border-slate-200 relative">
+            <button onclick="window.print()" class="no-print absolute top-4 right-4 bg-blue-500 text-white p-2 rounded-full hover:bg-blue-600">
+                <i class="fas fa-print"></i>
+            </button>
+            <button onclick="closePrintArea()" class="no-print absolute top-4 right-14 bg-red-500 text-white p-2 rounded-full hover:bg-red-600">
+                <i class="fas fa-times"></i>
+            </button>
+
+            <div class="text-center mb-6">
+                <h2 class="text-2xl font-black text-slate-800">ใบแจ้งค่าไฟฟ้าหอพัก</h2>
+                <p class="text-sm text-slate-500" id="dormName">หอพัก AI Smart Living</p>
+                <p class="text-xs text-slate-400">ประจำเดือน <span id="billMonth"></span></p>
+            </div>
+
+            <div class="space-y-2 mb-6 text-sm">
+                <div class="flex justify-between"><span>เลขห้อง:</span><span id="billRoomNo" class="font-bold"></span></div>
+                <div class="flex justify-between"><span>หมายเลขมิเตอร์:</span><span id="billMeterNo" class="font-bold"></span></div>
+                <div class="flex justify-between"><span>หน่วยเดือนก่อน:</span><span id="billPrevUnit"></span></div>
+                <div class="flex justify-between"><span>หน่วยเดือนนี้:</span><span id="billCurrentUnit"></span></div>
+                <div class="flex justify-between border-t border-slate-200 pt-2 font-bold">
+                    <span>หน่วยที่ใช้:</span><span id="billUnitsUsed" class="text-blue-600"></span>
+                </div>
+                <div class="flex justify-between"><span>อัตราต่อหน่วย:</span><span id="billRate"></span></div>
+            </div>
+
+            <div class="bg-slate-900 text-white p-4 rounded-lg flex justify-between items-center">
+                <span class="text-lg font-bold">รวมเป็นเงิน:</span>
+                <span id="billTotalAmount" class="text-3xl font-black text-yellow-400">฿0.00</span>
+            </div>
+            
+            <p class="text-center text-xs text-slate-400 mt-6">โปรดชำระภายในวันที่ 5 ของเดือนถัดไป</p>
+        </div>
+    </div>
+
+    <script>
+        const APPS_SCRIPT_WEB_APP_URL = "YOUR_APPS_SCRIPT_WEB_APP_URL"; // <<< เปลี่ยนเป็น URL ของ Web App ของคุณ
+        let base64Image = null;
+
+        // --- Functions for main form ---
+        async function processOCR(input) {
+            const imgPreview = document.getElementById('imgPreview');
+            const cameraPlaceholder = document.getElementById('cameraPlaceholder');
+            const aiLoading = document.getElementById('aiLoading');
+            
+            if (input.files && input.files[0]) {
+                aiLoading.classList.remove('hidden');
+                
+                const reader = new FileReader();
+                reader.onload = async (e) => {
+                    base64Image = e.target.result;
+                    imgPreview.src = e.target.result;
+                    imgPreview.classList.remove('hidden');
+                    cameraPlaceholder.classList.add('hidden');
+
+                    try {
+                        const result = await Tesseract.recognize(
+                            e.target.result,
+                            'eng',
+                            { logger: m => console.log(m), tessedit_char_whitelist: '0123456789.' }
+                        );
+                        const cleanedText = result.data.text.replace(/[^0-9.]/g, '');
+                        if (cleanedText) {
+                            document.getElementById('currentUnit').value = parseFloat(cleanedText);
+                        }
+                    } catch (err) {
+                        console.error("AI OCR Error:", err);
+                        alert("AI ไม่สามารถอ่านตัวเลขได้ กรุณากรอกเอง");
+                    } finally {
+                        aiLoading.classList.add('hidden');
+                    }
+                };
+                reader.readAsDataURL(input.files[0]);
+            }
+        }
+
+        async function submitData() {
+            const roomNo = document.getElementById('roomNo').value;
+            const meterNo = document.getElementById('meterNo').value;
+            const currentUnit = parseFloat(document.getElementById('currentUnit').value);
+
+            if (!roomNo || !meterNo || isNaN(currentUnit) || !base64Image) {
+                alert("กรุณากรอกข้อมูลและถ่ายภาพให้ครบถ้วน");
+                return;
+            }
+
+            const submitBtn = document.getElementById('submitBtn');
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-circle-notch animate-spin mr-2"></i> กำลังบันทึก...';
+
+            const payload = {
+                roomNo: roomNo,
+                meterNo: meterNo,
+                currentUnit: currentUnit,
+                image: base64Image
+            };
+
+            try {
+                const response = await fetch(APPS_SCRIPT_WEB_APP_URL, {
+                    method: 'POST',
+                    body: JSON.stringify(payload)
+                });
+                const result = await response.json();
+
+                if (result.status === "success") {
+                    displayBill(result); // แสดงใบแจ้งหนี้
+                } else {
+                    alert("เกิดข้อผิดพลาดในการบันทึก: " + result.message);
+                }
+            } catch (err) {
+                alert("ไม่สามารถเชื่อมต่อระบบหลังบ้านได้: " + err);
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<i class="fas fa-save mr-2"></i> บันทึก & สร้างบิล';
+            }
+        }
+
+        // --- Functions for Bill Print Area ---
+        function displayBill(billData) {
+            document.getElementById('billRoomNo').innerText = billData.roomNo;
+            document.getElementById('billMeterNo').innerText = billData.meterNo;
+            document.getElementById('billPrevUnit').innerText = billData.prevUnit.toFixed(2) + " หน่วย";
+            document.getElementById('billCurrentUnit').innerText = billData.currentUnit.toFixed(2) + " หน่วย";
+            document.getElementById('billUnitsUsed').innerText = billData.unitsUsed.toFixed(2) + " หน่วย";
+            document.getElementById('billRate').innerText = billData.rate.toFixed(2) + " บาท/หน่วย";
+            document.getElementById('billTotalAmount').innerText = "฿" + billData.totalBill.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+            
+            const date = new Date();
+            const monthNames = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+            document.getElementById('billMonth').innerText = monthNames[date.getMonth()] + " " + (date.getFullYear() + 543); // Thai Year
+
+            document.getElementById('printArea').classList.remove('hidden');
+        }
+
+        function closePrintArea() {
+            document.getElementById('printArea').classList.add('hidden');
+            location.reload(); // รีเซ็ตฟอร์ม
+        }
+    </script>
+</body>
+</html>
